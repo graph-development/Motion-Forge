@@ -4,7 +4,7 @@
 
 **Ten motion design tools for Blender in one add-on.** Cloners and effectors, fracture, lofts and spline generators, camera and studio light rigs, a node-based parameter linker, object tags, takes, and a bridge to After Effects. All in one sidebar tab, and built to work together.
 
-### ⬇️ [Download the latest version](https://github.com/graphteam-dev/Motion-Forge/releases/latest)
+### ⬇️ [Download the latest version](https://github.com/graph-development/Motion-Forge/releases/latest)
 
 Free and open source (GPL) · Blender 4.2+ · Windows, macOS, Linux
 
@@ -38,7 +38,7 @@ Free and open source (GPL) · Blender 4.2+ · Windows, macOS, Linux
 
 ## Install
 
-1. Download `Motion_Forge_v1.0.1.zip` from the [latest release](https://github.com/graphteam-dev/Motion-Forge/releases/latest). **Don't unzip it.**
+1. Download `Motion_Forge_v1.0.1.zip` from the [latest release](https://github.com/graph-development/Motion-Forge/releases/latest). **Don't unzip it.**
 2. In Blender: **Edit › Preferences › Get Extensions › ⌄ (top right) › Install from Disk…**
 3. Choose the ZIP. Press **N** in the 3D Viewport and open the **Motion Forge** tab.
 
@@ -51,20 +51,20 @@ Coming from the separate Graph Team add-ons (Procedural Cloner, Parametric Loft,
 **In Blender:** add this link once, and Blender can tell you when there's a new version of Motion Forge.
 
 ```
-https://graphteam-dev.github.io/addons/index.json
+https://graph-development.github.io/blender-addon-updates/index.json
 ```
 
 1. In **Edit › Preferences › Get Extensions**, open **Repositories** (top right), click **+** and choose **Add Remote Repository**.
 2. Paste the link, turn on **Check for Updates on Startup** and click **Create**.
 3. Install Motion Forge from the list. If you installed it from a ZIP before, uninstall that version first. Uninstalling deletes your saved Motion Forge presets.
 
-[More help](https://graphteam-dev.github.io/addons/)
+[More help](https://graph-development.github.io/blender-addon-updates/)
 
 **On GitHub:** click **Watch › Custom › Releases** at the top of this page to be notified about new versions.
 
 ## Free forever
 
-**Motion Forge is free, and always will be.** If you paid for it, you didn't need to: the official version is [free here](https://github.com/graphteam-dev/Motion-Forge/releases/latest).
+**Motion Forge is free, and always will be.** If you paid for it, you didn't need to: the official version is [free here](https://github.com/graph-development/Motion-Forge/releases/latest).
 
 - **Please don't resell it**, and don't repackage or rebuild it as a paid add-on or product. Share this page instead.
 - **Don't use our name or logo** on other versions, or suggest that Graph Team made or supports them.
@@ -76,6 +76,6 @@ Copyright (C) 2026 Graph Team. Motion Forge is licensed under the [GNU General P
 
 ## Support
 
-Questions or bugs: open an [Issue](https://github.com/graphteam-dev/Motion-Forge/issues) or email graph.support@gmail.com
+Questions or bugs: open an [Issue](https://github.com/graph-development/Motion-Forge/issues)
 
 Made by **Graph Team**
