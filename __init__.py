@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Motion Forge: Graph Team's motion design toolkit for Blender.
+"""Motion Forge: Graph Dev's motion design toolkit for Blender.
 
 Each tool lives in its own folder under ``modules/`` and keeps its own
 ``register()`` / ``unregister()``. This file only loads the modules the user

@@ -44,7 +44,7 @@ Free and open source (GPL) · Blender 4.2+ · Windows, macOS, Linux
 
 The full user guide (PDF) is included in the release.
 
-Coming from the separate Graph Team add-ons (Procedural Cloner, Parametric Loft, Visual Parameter Linker, Object Tags, Take System, After Effects 3D Bridge)? Uninstall them first. Your saved .blend files keep working.
+Coming from the separate Graph Dev add-ons (Procedural Cloner, Parametric Loft, Visual Parameter Linker, Object Tags, Take System, After Effects 3D Bridge)? Uninstall them first. Your saved .blend files keep working.
 
 ## Get updates
 
@@ -69,15 +69,15 @@ https://graph-development.github.io/blender-addon-updates/index.json
 **Motion Forge is free, and always will be.** If you paid for it, you didn't need to: the official version is [free here](https://github.com/graph-development/Motion-Forge/releases/latest).
 
 - **Please don't resell it**, and don't repackage or rebuild it as a paid add-on or product. Share this page instead.
-- **Don't use our name or logo** on other versions, or suggest that Graph Team made or supports them.
+- **Don't use our name or logo** on other versions, or suggest that Graph Dev made or supports them.
 - **Your work is yours.** Use Motion Forge for any project, including paid client work.
 
 ## License
 
-Copyright (C) 2026 Graph Team. Motion Forge is licensed under the [GNU General Public License v2.0 or later](LICENSE). Anyone who shares or sells a version must keep it under the GPL and provide the source code. The no-resale line above is a request from us and does not change the license. See [NOTICE.txt](NOTICE.txt).
+Copyright (C) 2026 Graph Dev. Motion Forge is licensed under the [GNU General Public License v2.0 or later](LICENSE). Anyone who shares or sells a version must keep it under the GPL and provide the source code. The no-resale line above is a request from us and does not change the license. See [NOTICE.txt](NOTICE.txt).
 
 ## Support
 
 Questions or bugs: open an [Issue](https://github.com/graph-development/Motion-Forge/issues)
 
-Made by **Graph Team**
+Made by **Graph Dev**

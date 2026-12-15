@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Procedural Cloner & Effectors - Graph Team
+# Procedural Cloner & Effectors - Graph Dev
 #
 # Every animatable setting lives on the Geometry Nodes modifier itself, so
 # keyframes, drivers and renders all work natively. The add-on's own
