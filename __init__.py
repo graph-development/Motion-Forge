@@ -16,7 +16,10 @@ import bpy
 import bpy.utils.previews
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 
-ADDON_VERSION = (1, 0, 1)
+from . import gt_updates  # update-popup
+
+ADDON_VERSION = (1, 1, 0)
+SUPPORT_URL = "https://github.com/graph-development/Motion-Forge/issues"
 
 # (key, label, description, icon). The order sets the panel order in the sidebar.
 MODULES = (
@@ -132,6 +135,46 @@ def _tab_update(self, _context):
             _enable(key)
 
 
+# (keymap name, operator idname, menu idname, label) of every shortcut Motion Forge adds
+SHORTCUTS = (
+    ("Object Mode", "wm.call_menu_pie", "MOTIONFORGE_MT_pie", "Motion Forge Pie"),
+    ("Object Mode", "wm.call_menu_pie", "TAGS_MT_pie", "Object Tags Pie"),
+)
+
+
+def _find_user_item(context, km_name, idname, menu):
+    """The USER keyconfig copy of a shortcut (edits to the add-on keyconfig are not saved)."""
+    kc = context.window_manager.keyconfigs.user
+    km = kc.keymaps.get(km_name) if kc else None
+    if km is None:
+        return None, None
+    for kmi in km.keymap_items:
+        if kmi.idname == idname and getattr(kmi.properties, "name", "") == menu:
+            return km, kmi
+    return km, None
+
+
+def _draw_shortcuts(box, context):
+    box.label(text="Shortcuts", icon="KEYINGSET")
+    col = box.column(align=True)
+    for km_name, idname, menu, label in SHORTCUTS:
+        km, kmi = _find_user_item(context, km_name, idname, menu)
+        row = col.row(align=True)
+        if kmi is None:
+            row.label(text=f"{label}: turn its tool on to set a key", icon="INFO")
+            continue
+        row.prop(kmi, "active", text="", emboss=False)
+        row.label(text=label)
+        sub = row.row(align=True)
+        sub.active = kmi.active
+        sub.prop(kmi, "type", text="", full_event=True)
+        if kmi.is_user_modified:
+            op_row = row.row(align=True)
+            op_row.context_pointer_set("keymap", km)
+            op_row.operator("preferences.keyitem_restore", text="", icon="BACK").item_id = kmi.id
+    box.label(text="Changes are saved with your Blender preferences.", icon="INFO")
+
+
 class MOTIONFORGE_AP_Preferences(bpy.types.AddonPreferences):
     bl_idname = __package__
 
@@ -146,6 +189,11 @@ class MOTIONFORGE_AP_Preferences(bpy.types.AddonPreferences):
     )
     tab_name: StringProperty(
         name="Tab Name", default="Motion Forge", update=_tab_update,
+    )
+    presets_folder: StringProperty(
+        name="Presets Folder", subtype="DIR_PATH", default="",
+        description="Where Loft and Tag presets are saved. Leave empty for Blender's config folder, "
+                    "which keeps them when Motion Forge is reinstalled or updated",
     )
 
     # One switch per entry in MODULES (written out so Blender sees plain annotations).
@@ -180,7 +228,7 @@ class MOTIONFORGE_AP_Preferences(bpy.types.AddonPreferences):
         name=_INFO["ae_3d_bridge"][0], description=_INFO["ae_3d_bridge"][1], default=True,
         update=_toggle_update("ae_3d_bridge"))
 
-    def draw(self, _context):
+    def draw(self, context):
         layout = self.layout
 
         box = layout.box()
@@ -210,12 +258,29 @@ class MOTIONFORGE_AP_Preferences(bpy.types.AddonPreferences):
         row.enabled = self.tab_mode == "SINGLE"
         row.prop(self, "tab_name")
 
+        box = layout.box()
+        box.label(text="Presets", icon="PRESET")
+        box.prop(self, "presets_folder", text="Folder")
+        try:
+            from . import paths
+            box.label(text=paths.root(), icon="FILE_FOLDER")
+        except Exception:
+            pass
+
+        _draw_shortcuts(layout.box(), context)
+        gt_updates.draw_preferences(layout)  # update-popup
+        _draw_help(layout)
+
 
 # ---------------------------------------------------------------------------
 # Welcome panel, pie menu and shortcut
 # ---------------------------------------------------------------------------
 
 _icons = None
+
+
+def _draw_help(layout):
+    layout.operator("wm.url_open", text="Report a Bug / Get Help", icon="URL").url = SUPPORT_URL
 
 
 def logo_icon():
@@ -251,6 +316,7 @@ class MOTIONFORGE_PT_Welcome(bpy.types.Panel):
         col = row.column(align=True)
         col.label(text="Motion Forge")
         col.label(text=f"{len(_loaded)} of {len(MODULES)} tools on  \u00b7  v{'.'.join(map(str, ADDON_VERSION))}")
+        gt_updates.draw_notice(layout)  # update-popup
         row = layout.row(align=True)
         row.menu("MOTIONFORGE_MT_starters", text="Starter Scenes", icon="FILE_NEW")
         row.operator("motion_forge.open_preferences", text="", icon="PREFERENCES")
@@ -258,7 +324,10 @@ class MOTIONFORGE_PT_Welcome(bpy.types.Panel):
             box = layout.box()
             box.alert = True
             box.label(text=f"{len(_errors)} tool(s) failed to load", icon="ERROR")
-        layout.label(text="Pie menu: Shift+Alt+M", icon="EVENT_M")
+        _km, kmi = _find_user_item(context, *SHORTCUTS[0][:3])
+        if kmi is not None and kmi.active:
+            layout.label(text=f"Pie menu: {kmi.to_string()}", icon="KEYINGSET")
+        _draw_help(layout)
 
 
 class MOTIONFORGE_OT_OpenPreferences(bpy.types.Operator):
@@ -369,10 +438,12 @@ def register():
         kmi = km.keymap_items.new("wm.call_menu_pie", "M", "PRESS", shift=True, alt=True)
         kmi.properties.name = MOTIONFORGE_MT_Pie.bl_idname
         _keymaps.append((km, kmi))
+    gt_updates.register(__package__)  # update-popup (keep last)
 
 
 def unregister():
     global _icons
+    gt_updates.unregister()  # update-popup (keep first)
     from . import starters
     for km, kmi in _keymaps:
         try:

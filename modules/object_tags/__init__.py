@@ -737,9 +737,11 @@ _preset_cache = None
 
 def presets_file():
     try:
-        folder = bpy.utils.extension_path_user(__package__.rsplit(".modules.", 1)[0], path="object_tags", create=True)
-    except Exception:
-        folder = bpy.utils.user_resource("CONFIG", path="object_tags", create=True)
+        from ... import paths
+        folder = paths.preset_dir("object_tags")
+    except ImportError:  # loaded on its own (tests), not inside Motion Forge
+        folder = bpy.utils.user_resource("CONFIG", path=os.path.join("graph_team", "motion_forge", "object_tags"),
+                                         create=True)
     return os.path.join(folder, "presets.json")
 
 
@@ -750,11 +752,16 @@ def read_preset_file(path):
     return {k: v for k, v in presets.items() if isinstance(k, str) and isinstance(v, dict)}
 
 
+_preset_cache_path = None
+
+
 def load_presets():
-    global _preset_cache
-    if _preset_cache is None:
+    global _preset_cache, _preset_cache_path
+    path = presets_file()
+    if _preset_cache is None or path != _preset_cache_path:
+        _preset_cache_path = path
         try:
-            _preset_cache = read_preset_file(presets_file())
+            _preset_cache = read_preset_file(path)
         except (OSError, ValueError):
             _preset_cache = {}
     return _preset_cache

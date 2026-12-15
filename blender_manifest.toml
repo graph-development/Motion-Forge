@@ -1,10 +1,11 @@
 schema_version = "1.0.0"
 
 id = "motion_forge"
-version = "1.0.1"
+version = "1.1.0"
 name = "Motion Forge"
 tagline = "Cloner, loft, linker, tags, takes and After Effects bridge"
 maintainer = "Graph Team"
+website = "https://github.com/graph-development/Motion-Forge"
 type = "add-on"
 
 blender_version_min = "4.2.0"
@@ -14,6 +15,7 @@ license = [
 ]
 
 [permissions]
+network = "Check for new versions of this add-on"
 files = "Save presets, render output and After Effects scripts"
 
 [build]

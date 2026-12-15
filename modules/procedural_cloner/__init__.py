@@ -9,8 +9,10 @@
 import math
 import bpy
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup
+
+from . import formula, stack
 
 
 NODE_GROUP_NAME = "ProceduralCloner_GN"
@@ -18,13 +20,16 @@ MODIFIER_NAME = "Procedural Cloner"
 
 # Bump whenever the node tree changes. Older trees are upgraded in place
 # (socket identifiers are kept, so users' values and keyframes survive).
-TREE_VERSION = 4
+TREE_VERSION = 5
 
 ATTR_ROT = "cloner_rot"
 ATTR_WEIGHT = "cloner_weight"
 ATTR_INDEX = "cloner_index"
 ATTR_DELAY_W = "cloner_delay_w"
 ATTR_DELAY_V = "cloner_delay_v"
+ATTR_SCALE = "cloner_scale"
+ATTR_LAG_P = "cloner_lag_p"
+ATTR_LAG_V = "cloner_lag_v"
 
 
 # ---------------------------------------------------------------------------
@@ -37,10 +42,11 @@ _B = "NodeSocketBool"
 _V = "NodeSocketVector"
 _O = "NodeSocketObject"
 _IMG = "NodeSocketImage"
+_S = "NodeSocketString"
 
 INPUT_SPECS = (
     # General
-    ("Mode", _I, 0, 0, 4, "NONE"),
+    ("Mode", _I, 0, 0, 7, "NONE"),
     ("Source Object", _O, None, None, None, "NONE"),
     ("Realize Instances", _B, False, None, None, "NONE"),
     # Linear
@@ -74,6 +80,22 @@ INPUT_SPECS = (
     ("Surface Count", _I, 50, 1, 100000, "NONE"),
     ("Surface Seed", _I, 0, None, None, "NONE"),
     ("Surface Align", _B, True, None, None, "NONE"),
+    # Honeycomb
+    ("Honey Count X", _I, 5, 1, 1000, "NONE"),
+    ("Honey Count Y", _I, 5, 1, 1000, "NONE"),
+    ("Honey Spacing", _F, 2.0, 0.0, None, "DISTANCE"),
+    ("Honey Center", _B, True, None, None, "NONE"),
+    # Mirror
+    ("Mirror X", _B, True, None, None, "NONE"),
+    ("Mirror Y", _B, False, None, None, "NONE"),
+    ("Mirror Z", _B, False, None, None, "NONE"),
+    ("Mirror Offset", _V, (1.5, 0.0, 0.0), None, None, "TRANSLATION"),
+    # Text (one clone per letter)
+    ("Text String", _S, "MOTION", None, None, "NONE"),
+    ("Text Size", _F, 1.0, 0.0, None, "DISTANCE"),
+    ("Text Spacing", _F, 1.0, 0.0, None, "NONE"),
+    ("Text Depth", _F, 0.1, 0.0, None, "DISTANCE"),
+    ("Text Center", _B, True, None, None, "NONE"),
     # Falloff field
     ("Falloff Shape", _I, 0, 0, 2, "NONE"),
     ("Effector Object", _O, None, None, None, "NONE"),
@@ -84,6 +106,53 @@ INPUT_SPECS = (
     ("Noise Speed", _F, 0.5, None, None, "NONE"),
     ("Noise Contrast", _F, 2.0, 0.0, None, "NONE"),
     ("Noise Seed", _I, 0, None, None, "NONE"),
+    # Field layers on the falloff (see layers.py); Curve/Ramp are lookup tables
+    ("Layer 1 Type", _I, 0, 0, 6, "NONE"),
+    ("Layer 1 A", _F, 0.0, None, None, "NONE"),
+    ("Layer 1 B", _F, 1.0, None, None, "NONE"),
+    ("Layer 2 Type", _I, 0, 0, 6, "NONE"),
+    ("Layer 2 A", _F, 0.0, None, None, "NONE"),
+    ("Layer 2 B", _F, 1.0, None, None, "NONE"),
+    ("Layer 3 Type", _I, 0, 0, 6, "NONE"),
+    ("Layer 3 A", _F, 0.0, None, None, "NONE"),
+    ("Layer 3 B", _F, 1.0, None, None, "NONE"),
+    ("Layer 4 Type", _I, 0, 0, 6, "NONE"),
+    ("Layer 4 A", _F, 0.0, None, None, "NONE"),
+    ("Layer 4 B", _F, 1.0, None, None, "NONE"),
+    ("Curve 00", _F, 0.0, None, None, "NONE"),
+    ("Curve 01", _F, 0.0625, None, None, "NONE"),
+    ("Curve 02", _F, 0.125, None, None, "NONE"),
+    ("Curve 03", _F, 0.1875, None, None, "NONE"),
+    ("Curve 04", _F, 0.25, None, None, "NONE"),
+    ("Curve 05", _F, 0.3125, None, None, "NONE"),
+    ("Curve 06", _F, 0.375, None, None, "NONE"),
+    ("Curve 07", _F, 0.4375, None, None, "NONE"),
+    ("Curve 08", _F, 0.5, None, None, "NONE"),
+    ("Curve 09", _F, 0.5625, None, None, "NONE"),
+    ("Curve 10", _F, 0.625, None, None, "NONE"),
+    ("Curve 11", _F, 0.6875, None, None, "NONE"),
+    ("Curve 12", _F, 0.75, None, None, "NONE"),
+    ("Curve 13", _F, 0.8125, None, None, "NONE"),
+    ("Curve 14", _F, 0.875, None, None, "NONE"),
+    ("Curve 15", _F, 0.9375, None, None, "NONE"),
+    ("Curve 16", _F, 1.0, None, None, "NONE"),
+    ("Ramp 00", _F, 0.0, None, None, "NONE"),
+    ("Ramp 01", _F, 0.0625, None, None, "NONE"),
+    ("Ramp 02", _F, 0.125, None, None, "NONE"),
+    ("Ramp 03", _F, 0.1875, None, None, "NONE"),
+    ("Ramp 04", _F, 0.25, None, None, "NONE"),
+    ("Ramp 05", _F, 0.3125, None, None, "NONE"),
+    ("Ramp 06", _F, 0.375, None, None, "NONE"),
+    ("Ramp 07", _F, 0.4375, None, None, "NONE"),
+    ("Ramp 08", _F, 0.5, None, None, "NONE"),
+    ("Ramp 09", _F, 0.5625, None, None, "NONE"),
+    ("Ramp 10", _F, 0.625, None, None, "NONE"),
+    ("Ramp 11", _F, 0.6875, None, None, "NONE"),
+    ("Ramp 12", _F, 0.75, None, None, "NONE"),
+    ("Ramp 13", _F, 0.8125, None, None, "NONE"),
+    ("Ramp 14", _F, 0.875, None, None, "NONE"),
+    ("Ramp 15", _F, 0.9375, None, None, "NONE"),
+    ("Ramp 16", _F, 1.0, None, None, "NONE"),
     # Delay
     ("Delay Enable", _B, False, None, None, "NONE"),
     ("Delay Strength", _F, 0.8, 0.0, 0.99, "FACTOR"),
@@ -146,6 +215,26 @@ INPUT_SPECS = (
     ("Push Radius", _F, 1.0, 0.0, None, "DISTANCE"),
     ("Push Iterations", _I, 6, 1, 100, "NONE"),
     ("Push Strength", _F, 1.0, 0.0, 1.0, "FACTOR"),
+    # Volume effector: acts only inside (or outside) a closed mesh
+    ("Volume Enable", _B, False, None, None, "NONE"),
+    ("Volume Object", _O, None, None, None, "NONE"),
+    ("Volume Invert", _B, False, None, None, "NONE"),
+    ("Volume Delete", _B, False, None, None, "NONE"),
+    ("Volume Position", _V, (0.0, 0.0, 0.0), None, None, "TRANSLATION"),
+    ("Volume Rotation", _V, (0.0, 0.0, 0.0), None, None, "EULER"),
+    ("Volume Scale", _V, (0.5, 0.5, 0.5), None, None, "NONE"),
+    # Spline effector: pulls clones onto a curve
+    ("Path Enable", _B, False, None, None, "NONE"),
+    ("Path Use Falloff", _B, False, None, None, "NONE"),
+    ("Path Object", _O, None, None, None, "NONE"),
+    ("Path Strength", _F, 1.0, 0.0, 1.0, "FACTOR"),
+    ("Path Offset", _F, 0.0, None, None, "NONE"),
+    ("Path Align", _B, True, None, None, "NONE"),
+    # Delay effector: clones lag behind their target position
+    ("Lag Enable", _B, False, None, None, "NONE"),
+    ("Lag Use Falloff", _B, False, None, None, "NONE"),
+    ("Lag Strength", _F, 0.8, 0.0, 0.99, "FACTOR"),
+    ("Lag Spring", _F, 0.3, 0.0, 0.95, "FACTOR"),
 )
 
 
@@ -515,16 +604,27 @@ def _build_nodes(nt):
 
     srf_geo = b.index_switch("GEOMETRY", I("Surface Mode"), [face_geo, vert_pts.outputs["Points"]], (-900, y))
 
+    hc_geo, mir_geo, txt_geo, letters = _build_new_modes(b, I)
+
     # -------------------------------------------------------------------
     # 6. MODE SWITCH + INSTANCING + CLONE INDEX
     # -------------------------------------------------------------------
-    points = b.index_switch("GEOMETRY", I("Mode"), [lin_geo, grid_geo, rad_geo, spl_geo, srf_geo], (1600, 400))
+    points = b.index_switch("GEOMETRY", I("Mode"), [lin_geo, grid_geo, rad_geo, spl_geo, srf_geo,
+                                                     hc_geo, mir_geo, txt_geo], (1600, 400))
 
     src = b.object_info(I("Source Object"), (1600, 150))
+    is_mirror = b.compare("INT", "EQUAL", I("Mode"), 6, (1400, -50))
+    is_text = b.compare("INT", "EQUAL", I("Mode"), 7, (1400, -150))
     inst = b.node("GeometryNodeInstanceOnPoints", (1800, 300))
     b.feed(inst.inputs["Points"], points)
-    b.feed(inst.inputs["Instance"], src.outputs["Geometry"])
+    # Text mode clones the letters themselves, one per point.
+    b.feed(inst.inputs["Instance"], b.switch("GEOMETRY", is_text, src.outputs["Geometry"], letters, (1600, 200)))
+    b.feed(inst.inputs["Pick Instance"], is_text)
+    b.feed(inst.inputs["Instance Index"], b.index((1600, -250)))
     b.feed(inst.inputs["Rotation"], b.read(ATTR_ROT, "FLOAT_VECTOR", (1600, 0)))
+    # Mirror mode flips clones with negative scale.
+    b.feed(inst.inputs["Scale"], b.switch("VECTOR", is_mirror, (1.0, 1.0, 1.0),
+                                          b.read(ATTR_SCALE, "FLOAT_VECTOR", (1400, -300)), (1600, -100)))
     clones = inst.outputs["Instances"]
 
     size = b.node("GeometryNodeAttributeDomainSize", (1800, -100), component="INSTANCES")
@@ -576,6 +676,7 @@ def _build_nodes(nt):
     is_noise = b.compare("INT", "EQUAL", I("Falloff Shape"), 2, (800, y - 500))
     gate = b.boolean("OR", has_gizmo, is_noise, (950, y - 450))
     w_field = b.math("MULTIPLY", w_inv, gate, (1100, y - 250))
+    w_field = _build_field_layers(b, I, w_field, (1300, y))
 
     # -------------------------------------------------------------------
     # 8. DELAY (simulation zone: spring-damped weight per clone)
@@ -674,6 +775,7 @@ def _build_nodes(nt):
                        random_channel(202, I("Random Scale"), -800), x)
 
     clones = _build_extra_effectors(b, I, clones, weight, transform)
+    clones = _build_more_effectors(b, I, clones, weight, transform)
 
     # -------------------------------------------------------------------
     # 10. OPTIONAL REALIZE + OUTPUT
@@ -813,6 +915,284 @@ def _build_extra_effectors(b, I, clones, weight, transform):
     b.feed(tr.inputs["Instances"], clones)
     b.feed(tr.inputs["Translation"], offset)
     return tr.outputs["Instances"]
+
+
+def _build_new_modes(b, I):
+    """Honeycomb, Mirror and Text distributions. Returns their points and the letters."""
+    y, x = -2900, -2400
+    # -- Honeycomb: rows of points, every other row shifted by half a step --
+    cx, cy, sp = I("Honey Count X"), I("Honey Count Y"), I("Honey Spacing")
+    hc = b.node("GeometryNodePoints", (x + 1400, y))
+    b.feed(hc.inputs["Count"], b.math("MULTIPLY", cx, cy, (x, y)))
+    idx = b.index((x, y - 150))
+    col = b.math("FLOORED_MODULO", idx, cx, (x + 150, y - 150))
+    row = b.math("FLOOR", b.math("DIVIDE", idx, cx, (x + 150, y - 300)), loc=(x + 300, y - 300))
+    shift = b.math("MULTIPLY", b.math("FLOORED_MODULO", row, 2.0, (x + 450, y - 300)), 0.5, (x + 600, y - 300))
+    row_h = b.math("MULTIPLY", sp, 0.8660254, (x + 300, y - 450))
+    px = b.math("MULTIPLY", b.math("ADD", col, shift, (x + 750, y - 150)), sp, (x + 900, y - 150))
+    py = b.math("MULTIPLY", row, row_h, (x + 750, y - 300))
+    many_rows = b.compare("INT", "GREATER_THAN", cy, 1, (x + 450, y - 600))
+    half_w = b.math("MULTIPLY", b.math("ADD", b.math("SUBTRACT", cx, 1.0, (x + 600, y - 600)),
+                                       b.math("MULTIPLY", many_rows, 0.5, (x + 600, y - 750)), (x + 750, y - 600)),
+                    b.math("MULTIPLY", sp, 0.5, (x + 750, y - 750)), (x + 900, y - 600))
+    half_h = b.math("MULTIPLY", b.math("SUBTRACT", cy, 1.0, (x + 600, y - 900)),
+                    b.math("MULTIPLY", row_h, 0.5, (x + 750, y - 900)), (x + 900, y - 900))
+    centre = b.switch("VECTOR", I("Honey Center"), (0.0, 0.0, 0.0),
+                      b.combine(b.math("MULTIPLY", half_w, -1.0, (x + 1050, y - 600)),
+                                b.math("MULTIPLY", half_h, -1.0, (x + 1050, y - 900)), loc=(x + 1200, y - 700)),
+                      (x + 1300, y - 600))
+    b.feed(hc.inputs["Position"], b.vmath("ADD", b.combine(px, py, loc=(x + 1050, y - 200)), centre,
+                                          (x + 1250, y - 250)))
+    hc_geo = hc.outputs["Points"]
+
+    # -- Mirror: up to 8 copies, flipped across the cloner's X/Y/Z planes --
+    y -= 1200
+    mp = b.node("GeometryNodePoints", (x + 900, y))
+    mp.inputs["Count"].default_value = 8
+    idx = b.index((x, y - 150))
+    bits = [b.math("FLOORED_MODULO", b.math("FLOOR", b.math("DIVIDE", idx, float(2 ** k), (x + 150, y - 150 * (k + 1))),
+                                            loc=(x + 300, y - 150 * (k + 1))), 2.0, (x + 450, y - 150 * (k + 1)))
+            for k in range(3)]
+    signs = b.combine(*[b.math("SUBTRACT", 1.0, b.math("MULTIPLY", bit, 2.0, (x + 600, y - 150 * (k + 1))),
+                               (x + 750, y - 150 * (k + 1))) for k, bit in enumerate(bits)], loc=(x + 900, y - 300))
+    b.feed(mp.inputs["Position"], b.vmath("MULTIPLY", I("Mirror Offset"), signs, (x + 1050, y - 300)))
+    mir = b.store(mp.outputs["Points"], ATTR_SCALE, "FLOAT_VECTOR", "POINT", signs, (x + 1200, y))
+    unused = None
+    for k, axis in enumerate(("Mirror X", "Mirror Y", "Mirror Z")):
+        off = b.boolean("AND", b.compare("FLOAT", "GREATER_THAN", bits[k], 0.5, (x + 1050, y - 500 - 150 * k)),
+                        b.boolean("NOT", I(axis), loc=(x + 1050, y - 550 - 150 * k)), (x + 1200, y - 500 - 150 * k))
+        unused = off if unused is None else b.boolean("OR", unused, off, (x + 1350, y - 500 - 150 * k))
+    mdel = b.node("GeometryNodeDeleteGeometry", (x + 1500, y), domain="POINT")
+    b.feed(mdel.inputs["Geometry"], mir)
+    b.feed(mdel.inputs["Selection"], unused)
+    mir_geo = mdel.outputs["Geometry"]
+
+    # -- Text: one clone per letter; each letter becomes its own instance --
+    y -= 1200
+    s2c = b.node("GeometryNodeStringToCurves", (x, y))
+    b.feed(s2c.inputs["String"], I("Text String"))
+    b.feed(s2c.inputs["Size"], I("Text Size"))
+    b.feed(s2c.inputs["Character Spacing"], I("Text Spacing"))
+    chars = _active_output(s2c, "Curve Instances")
+    chars = b.store(chars, "mf_letter", "INT", "INSTANCE", b.index((x, y - 200)), (x + 100, y))
+    fill = b.node("GeometryNodeFillCurve", (x + 200, y))
+    try:
+        fill.mode = "NGONS"
+    except (TypeError, AttributeError):
+        pass
+    b.feed(fill.inputs["Curve"], chars)
+    flat = fill.outputs["Mesh"]
+    ext = b.node("GeometryNodeExtrudeMesh", (x + 400, y - 150), mode="FACES")
+    b.feed(ext.inputs["Mesh"], flat)
+    b.feed(ext.inputs["Offset Scale"], I("Text Depth"))
+    flip = b.node("GeometryNodeFlipFaces", (x + 400, y + 100))
+    b.feed(flip.inputs["Mesh"], flat)
+    join = b.node("GeometryNodeJoinGeometry", (x + 600, y))
+    b.links.new(ext.outputs["Mesh"], join.inputs["Geometry"])
+    b.links.new(flip.outputs["Mesh"], join.inputs["Geometry"])
+    solid = b.switch("GEOMETRY", b.compare("FLOAT", "GREATER_THAN", I("Text Depth"), 0.0, (x + 600, y - 300)),
+                     flat, join.outputs["Geometry"], (x + 800, y))
+    # Fill and Extrude give two instances per letter, so the letters are
+    # realized and split again by letter, each around its own pivot.
+    pivots = b.node("GeometryNodeInstancesToPoints", (x + 800, y - 400))
+    b.feed(pivots.inputs["Instances"], chars)
+    real = b.node("GeometryNodeRealizeInstances", (x + 1000, y))
+    b.feed(real.inputs["Geometry"], solid)
+    letter_id = b.read("mf_letter", "INT", (x + 1000, y - 200))
+    pivot = b.node("GeometryNodeSampleIndex", (x + 1150, y - 250), data_type="FLOAT_VECTOR", domain="POINT")
+    b.feed(pivot.inputs["Geometry"], pivots.outputs["Points"])
+    b.feed(_active_input(pivot, "Value"), b.position((x + 1000, y - 350)))
+    b.feed(pivot.inputs["Index"], letter_id)
+    local = b.node("GeometryNodeSetPosition", (x + 1300, y))
+    b.feed(local.inputs["Geometry"], real.outputs["Geometry"])
+    b.feed(local.inputs["Offset"], b.vmath("SCALE", _active_output(pivot, "Value"), loc=(x + 1300, y - 250), scale=-1.0))
+    split = b.node("GeometryNodeSplitToInstances", (x + 1450, y), domain="FACE")
+    b.feed(split.inputs["Geometry"], local.outputs["Geometry"])
+    b.feed(split.inputs["Group ID"], letter_id)
+    letters = _active_output(split, "Instances")
+
+    bbox = b.node("GeometryNodeBoundBox", (x + 1150, y - 650))
+    b.feed(bbox.inputs["Geometry"], real.outputs["Geometry"])
+    mid = b.vmath("SCALE", b.vmath("ADD", bbox.outputs["Min"], bbox.outputs["Max"], (x + 1300, y - 650)),
+                  loc=(x + 1450, y - 650), scale=-0.5)
+    mid = b.vmath("MULTIPLY", mid, (1.0, 1.0, 0.0), (x + 1600, y - 650))
+    # One point per letter that has geometry (spaces have none), in split order.
+    lpts = b.node("GeometryNodeInstancesToPoints", (x + 1600, y - 300))
+    b.feed(lpts.inputs["Instances"], letters)
+    gid = b.store(lpts.outputs["Points"], "mf_letter", "INT", "POINT", _active_output(split, "Group ID"), (x + 1750, y - 300))
+    home = b.node("GeometryNodeSampleIndex", (x + 1750, y - 450), data_type="FLOAT_VECTOR", domain="POINT")
+    b.feed(home.inputs["Geometry"], pivots.outputs["Points"])
+    b.feed(_active_input(home, "Value"), b.position((x + 1600, y - 500)))
+    b.feed(home.inputs["Index"], b.read("mf_letter", "INT", (x + 1600, y - 600)))
+    tset = b.node("GeometryNodeSetPosition", (x + 1900, y - 400))
+    b.feed(tset.inputs["Geometry"], gid)
+    b.feed(tset.inputs["Position"], b.vmath("ADD", _active_output(home, "Value"),
+                                            b.switch("VECTOR", I("Text Center"), (0.0, 0.0, 0.0), mid, (x + 1750, y - 650)),
+                                            (x + 1900, y - 600)))
+    txt_geo = tset.outputs["Geometry"]
+    return hc_geo, mir_geo, txt_geo, letters
+
+
+LAYER_KINDS = (
+    # (identifier, label, icon, A label, B label)
+    ("NONE", "None", "BLANK1", "", ""),
+    ("CLAMP", "Clamp", "SNAP_INCREMENT", "Min", "Max"),
+    ("INVERT", "Invert", "ARROW_LEFTRIGHT", "", ""),
+    ("CURVE", "Curve", "FCURVE", "", ""),
+    ("RAMP", "Color Ramp", "COLORSET_13_VEC", "", ""),
+    ("QUANTIZE", "Quantize", "IPO_CONSTANT", "Steps", ""),
+    ("MAP_RANGE", "Map Range", "ARROW_LEFTRIGHT", "From Min", "From Max"),
+)
+LAYER_SLOTS = 4
+
+
+def _lookup(b, I, prefix, w, loc):
+    """Piecewise-linear lookup through 17 samples (Curve 00..16 / Ramp 00..16)."""
+    x, y = loc
+    ws = b.math("MULTIPLY", b.math("MINIMUM", b.math("MAXIMUM", w, 0.0, (x, y)), 1.0, (x + 100, y)), 16.0, (x + 200, y))
+    seg = b.math("MINIMUM", b.math("FLOOR", ws, loc=(x + 300, y)), 15.0, (x + 400, y))
+    frac = b.math("SUBTRACT", ws, seg, (x + 500, y))
+    a = b.index_switch("FLOAT", seg, [I(f"{prefix} {k:02d}") for k in range(16)], (x + 600, y))
+    c = b.index_switch("FLOAT", seg, [I(f"{prefix} {k:02d}") for k in range(1, 17)], (x + 600, y - 300))
+    return b.math("ADD", a, b.math("MULTIPLY", b.math("SUBTRACT", c, a, (x + 750, y)), frac, (x + 850, y)), (x + 950, y))
+
+
+def _build_field_layers(b, I, w, loc):
+    """Up to four stacked layers (Clamp, Invert, Curve, Ramp, Quantize, Map Range) on the falloff."""
+    x, y = loc
+    for k in range(1, LAYER_SLOTS + 1):
+        ly = y - 900 * (k - 1)
+        a, bb = I(f"Layer {k} A"), I(f"Layer {k} B")
+        clamp = b.math("MAXIMUM", b.math("MINIMUM", w, bb, (x, ly)), a, (x + 100, ly))
+        inv = b.math("SUBTRACT", 1.0, w, (x, ly - 100))
+        curve = _lookup(b, I, "Curve", w, (x, ly - 200))
+        ramp = _lookup(b, I, "Ramp", w, (x, ly - 550))
+        steps = b.math("MAXIMUM", b.math("ROUND", a, loc=(x, ly - 850)), 1.0, (x + 100, ly - 850))
+        quant = b.math("DIVIDE", b.math("FLOOR", b.math("ADD", b.math("MULTIPLY", w, steps, (x + 200, ly - 850)), 0.5,
+                                                         (x + 300, ly - 850)), loc=(x + 400, ly - 850)),
+                       steps, (x + 500, ly - 850))
+        span = b.math("SUBTRACT", bb, a, (x, ly - 950))
+        safe = b.switch("FLOAT", b.compare("FLOAT", "LESS_THAN", b.math("ABSOLUTE", span, loc=(x + 100, ly - 1000)),
+                                           1e-6, (x + 200, ly - 1000)), span, 1e-6, (x + 300, ly - 950))
+        remap = b.math("MINIMUM", b.math("MAXIMUM", b.math("DIVIDE", b.math("SUBTRACT", w, a, (x + 400, ly - 950)),
+                                                            safe, (x + 500, ly - 950)), 0.0, (x + 600, ly - 950)),
+                       1.0, (x + 700, ly - 950))
+        w = b.index_switch("FLOAT", I(f"Layer {k} Type"), [w, clamp, inv, curve, ramp, quant, remap], (x + 1100, ly))
+    return w
+
+
+def _build_more_effectors(b, I, clones, weight, transform):
+    """Volume, Spline and Delay effectors (after Push Apart)."""
+
+    def mask(enable, use_falloff, x):
+        m = b.switch("FLOAT", I(use_falloff), 1.0, weight, (x, -1100)) if use_falloff else 1.0
+        return b.switch("FLOAT", I(enable), 0.0, m, (x, -1000))
+
+    # -- Volume: inside test by one ray (a hit on a back face = inside) ------
+    x = 8000
+    vol = b.object_info(I("Volume Object"), (x, -1400))
+    vreal = b.node("GeometryNodeRealizeInstances", (x + 150, -1400))
+    b.feed(vreal.inputs["Geometry"], vol.outputs["Geometry"])
+    faces = b.node("GeometryNodeAttributeDomainSize", (x + 300, -1600), component="MESH")
+    b.feed(faces.inputs["Geometry"], vreal.outputs["Geometry"])
+    has_vol = b.compare("INT", "GREATER_THAN", _active_output(faces, "Face Count"), 0, (x + 450, -1600))
+    ray = b.node("GeometryNodeRaycast", (x + 300, -1400))
+    b.feed(ray.inputs["Target Geometry"], vreal.outputs["Geometry"])
+    b.feed(_active_input(ray, "Ray Direction"), (0.0, 0.0, 1.0))
+    b.feed(_active_input(ray, "Ray Length"), 1e6)
+    facing = b.compare("FLOAT", "GREATER_THAN", b.vmath("DOT_PRODUCT", _active_output(ray, "Hit Normal"),
+                                                         (0.0, 0.0, 1.0), (x + 450, -1500)), 0.0, (x + 600, -1500))
+    inside = b.boolean("AND", _active_output(ray, "Is Hit"), facing, (x + 750, -1450))
+    inside = b.boolean("XOR", inside, I("Volume Invert"), (x + 900, -1450))
+    inside = b.boolean("AND", inside, has_vol, (x + 1050, -1450))
+    enabled = b.boolean("AND", I("Volume Enable"), has_vol, (x + 1050, -1650))
+    w = b.math("MULTIPLY", inside, enabled, (x + 1200, -1450))
+    clones = transform(clones,
+                       b.vmath("SCALE", I("Volume Position"), loc=(x, -1200), scale=w),
+                       b.vmath("SCALE", I("Volume Rotation"), loc=(x + 150, -1200), scale=w),
+                       b.vmath("SCALE", I("Volume Scale"), loc=(x + 300, -1200), scale=w), x)
+    vdel = b.node("GeometryNodeDeleteGeometry", (x + 1500, 300), domain="INSTANCE")
+    b.feed(vdel.inputs["Geometry"], clones)
+    b.feed(vdel.inputs["Selection"], b.boolean("AND", b.boolean("AND", enabled, I("Volume Delete"), (x + 1300, -1700)),
+                                               b.boolean("NOT", inside, loc=(x + 1300, -1850)), (x + 1450, -1700)))
+    clones = vdel.outputs["Geometry"]
+
+    # -- Spline: pull clones onto a curve (clone index -> curve factor) -------
+    x = 9800
+    po = b.object_info(I("Path Object"), (x, -1400))
+    cpts = b.node("GeometryNodeAttributeDomainSize", (x + 150, -1600), component="CURVE")
+    b.feed(cpts.inputs["Geometry"], po.outputs["Geometry"])
+    has_path = b.compare("INT", "GREATER_THAN", _active_output(cpts, "Point Count"), 0, (x + 300, -1600))
+    fac = b.node("ShaderNodeMath", (x + 300, -1400), operation="WRAP")
+    b.feed(fac.inputs[0], b.math("ADD", b.math("MULTIPLY", b.read(ATTR_INDEX, "FLOAT", (x, -1800)), 0.9999,
+                                                (x + 150, -1800)), I("Path Offset"), (x + 300, -1800)))
+    fac.inputs[1].default_value = 1.0
+    fac.inputs[2].default_value = 0.0
+    smp = b.node("GeometryNodeSampleCurve", (x + 450, -1400), mode="FACTOR", use_all_curves=True)
+    b.feed(_active_input(smp, "Curves", "Curve"), po.outputs["Geometry"])
+    b.feed(_active_input(smp, "Factor"), fac.outputs[0])
+    w = b.math("MULTIPLY", b.math("MULTIPLY", mask("Path Enable", "Path Use Falloff", x), I("Path Strength"),
+                                  (x + 600, -1000)), has_path, (x + 750, -1000))
+    move = b.vmath("SCALE", b.vmath("SUBTRACT", smp.outputs["Position"], b.position((x + 450, -1700)),
+                                    (x + 600, -1700)), loc=(x + 750, -1700), scale=w)
+    tr = b.node("GeometryNodeTranslateInstances", (x + 900, 300))
+    tr.inputs["Local Space"].default_value = False
+    b.feed(tr.inputs["Instances"], clones)
+    b.feed(tr.inputs["Translation"], move)
+    current = b.node("GeometryNodeInputInstanceRotation", (x + 900, -1900)).outputs["Rotation"]
+    al = b.node("FunctionNodeAlignRotationToVector", (x + 1050, -1900), axis="X", pivot_axis="AUTO")
+    b.feed(al.inputs["Rotation"], current)
+    b.feed(al.inputs["Factor"], b.math("MULTIPLY", w, I("Path Align"), (x + 900, -2050)))
+    b.feed(al.inputs["Vector"], smp.outputs["Tangent"])
+    inv = b.node("FunctionNodeInvertRotation", (x + 1050, -2100))
+    b.feed(inv.inputs["Rotation"], current)
+    delta = b.node("FunctionNodeRotateRotation", (x + 1200, -2000), rotation_space="LOCAL")
+    b.feed(delta.inputs["Rotation"], inv.outputs["Rotation"])
+    b.feed(delta.inputs["Rotate By"], al.outputs["Rotation"])
+    rot = b.node("GeometryNodeRotateInstances", (x + 1350, 300))
+    rot.inputs["Local Space"].default_value = True
+    b.feed(rot.inputs["Instances"], tr.outputs["Instances"])
+    b.feed(rot.inputs["Rotation"], delta.outputs["Rotation"])
+    clones = rot.outputs["Instances"]
+
+    # -- Delay: positions follow their target like a spring (simulation) ----
+    x = 11600
+    tpts = b.node("GeometryNodeInstancesToPoints", (x, -1400))
+    b.feed(tpts.inputs["Instances"], clones)
+    target = tpts.outputs["Points"]
+    init = b.store(target, ATTR_LAG_P, "FLOAT_VECTOR", "POINT", b.position((x, -1600)), (x + 150, -1400))
+    init = b.store(init, ATTR_LAG_V, "FLOAT_VECTOR", "POINT", (0.0, 0.0, 0.0), (x + 300, -1400))
+    s_in = b.node("GeometryNodeSimulationInput", (x + 450, -1400))
+    s_out = b.node("GeometryNodeSimulationOutput", (x + 1500, -1400))
+    s_in.pair_with_output(s_out)
+    b.feed(s_in.inputs["Geometry"], init)
+    stepping = b.compare("FLOAT", "GREATER_THAN", s_in.outputs["Delta Time"], 0.0, (x + 600, -1800))
+    goal = b.node("GeometryNodeSampleIndex", (x + 600, -1600), data_type="FLOAT_VECTOR", domain="POINT")
+    b.feed(goal.inputs["Geometry"], target)
+    b.feed(_active_input(goal, "Value"), b.position((x + 450, -1700)))
+    b.feed(goal.inputs["Index"], b.index((x + 450, -1800)))
+    p_old = b.read(ATTR_LAG_P, "FLOAT_VECTOR", (x + 600, -1300))
+    v_old = b.read(ATTR_LAG_V, "FLOAT_VECTOR", (x + 600, -1200))
+    pull = b.vmath("SCALE", b.vmath("SUBTRACT", _active_output(goal, "Value"), p_old, (x + 750, -1600)),
+                   loc=(x + 900, -1600), scale=b.math("SUBTRACT", 1.0, I("Lag Strength"), (x + 750, -1750)))
+    v_new = b.vmath("ADD", b.vmath("SCALE", v_old, loc=(x + 750, -1200), scale=I("Lag Spring")), pull, (x + 1050, -1300))
+    v_new = b.switch("VECTOR", stepping, v_old, v_new, (x + 1150, -1300))
+    sim = b.store(s_in.outputs["Geometry"], ATTR_LAG_V, "FLOAT_VECTOR", "POINT", v_new, (x + 1200, -1400))
+    p_new = b.vmath("ADD", p_old, b.read(ATTR_LAG_V, "FLOAT_VECTOR", (x + 1200, -1600)), (x + 1350, -1600))
+    sim = b.store(sim, ATTR_LAG_P, "FLOAT_VECTOR", "POINT", p_new, (x + 1350, -1400))
+    b.feed(_active_input(s_out, "Geometry"), sim)
+    lagged = b.node("GeometryNodeSampleIndex", (x + 1650, -1400), data_type="FLOAT_VECTOR", domain="POINT")
+    b.feed(lagged.inputs["Geometry"], _active_output(s_out, "Geometry"))
+    b.feed(_active_input(lagged, "Value"), b.read(ATTR_LAG_P, "FLOAT_VECTOR", (x + 1500, -1600)))
+    b.feed(lagged.inputs["Index"], b.index((x + 1500, -1700)))
+    amount = mask("Lag Enable", "Lag Use Falloff", x)
+    offset = b.vmath("SCALE", b.vmath("SUBTRACT", _active_output(lagged, "Value"), b.position((x + 1650, -1600)),
+                                      (x + 1800, -1500)), loc=(x + 1950, -1500), scale=amount)
+    lt = b.node("GeometryNodeTranslateInstances", (x + 2100, 300))
+    lt.inputs["Local Space"].default_value = False
+    b.feed(lt.inputs["Instances"], clones)
+    b.feed(lt.inputs["Translation"], offset)
+    return lt.outputs["Instances"]
 
 
 def get_or_create_cloner_node_group(force_rebuild=False):
@@ -1007,6 +1387,7 @@ def _upgrade_file():
         get_or_create_cloner_node_group(force_rebuild=True)
         for obj in _all_cloners():
             write_enums(obj)
+            stack.write_layers(obj)
     return None
 
 
@@ -1026,6 +1407,9 @@ class CLONER_PG_ObjectSettings(PropertyGroup):
             ("RADIAL", "Radial", "Clone around a circular ring", "MESH_CIRCLE", 2),
             ("SPLINE", "Spline", "Clone along a Curve object", "CURVE_BEZCURVE", 3),
             ("SURFACE", "Surface", "Scatter over a mesh's faces or vertices", "MESH_ICOSPHERE", 4),
+            ("HONEYCOMB", "Honeycomb", "Clone in rows where every other row is shifted by half a step", "MESH_CIRCLE", 5),
+            ("MIRROR", "Mirror", "Mirror the source across the cloner's X, Y and Z planes", "MOD_MIRROR", 6),
+            ("TEXT", "Text", "Type a text; every letter becomes its own clone", "FONT_DATA", 7),
         ],
         default="LINEAR",
         update=_on_enum_update,
@@ -1084,6 +1468,17 @@ class CLONER_PG_ObjectSettings(PropertyGroup):
         default="X",
         update=_on_enum_update,
     )
+    field_layers: CollectionProperty(type=stack.CLONER_PG_FieldLayer)
+    shapes: PointerProperty(type=bpy.types.NodeTree, options={"HIDDEN"})
+    effector_order: StringProperty(options={"HIDDEN"})
+    effector_closed: StringProperty(default="step,random,shader,sound,time,formula,volume,path,target,push,lag",
+                                    options={"HIDDEN"})
+    formula: StringProperty(
+        name="Formula", default=formula.DEFAULT, update=formula.on_formula_update,
+        description="An expression per clone, for example sin(t * 3 + i * 6.28). "
+                    "Its value times Position, Rotation and Scale moves each clone",
+    )
+    formula_error: StringProperty(options={"HIDDEN"})
     hide_source: BoolProperty(
         name="Hide Source Object",
         description="Hide the original source object in viewport and renders",
@@ -1209,6 +1604,7 @@ class CLONER_OT_RebuildNodeTree(Operator):
             if mod.node_group != nt:
                 mod.node_group = nt
             write_enums(obj)
+            stack.write_layers(obj)
             sync_side_effects(obj)
         self.report({"INFO"}, "Procedural Cloner node tree rebuilt")
         return {"FINISHED"}
@@ -1217,7 +1613,7 @@ class CLONER_OT_RebuildNodeTree(Operator):
 class CLONER_OT_ConvertToObjects(Operator):
     bl_idname = "procedural_cloner.convert_to_objects"
     bl_label = "Make Editable (Apply)"
-    bl_description = "Realize instances and apply the Cloner modifier into standard mesh geometry"
+    bl_description = "Turn the clones (with every effector, the formula too) into one plain mesh"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
@@ -1227,12 +1623,21 @@ class CLONER_OT_ConvertToObjects(Operator):
     def execute(self, context):
         cloner = _find_active_cloner(context)
         mod = get_cloner_modifier(cloner)
-        if get_input(mod, "Source Object") is None:
+        if get_input(mod, "Source Object") is None and cloner.procedural_cloner.mode != "TEXT":
             self.report({"WARNING"}, "Cloner has no Source Object to apply")
             return {"CANCELLED"}
-        set_input(mod, "Realize Instances", True)
-        with context.temp_override(object=cloner, active_object=cloner):
-            bpy.ops.object.modifier_apply(modifier=MODIFIER_NAME)
+        last = formula.realize_modifier(cloner)
+        set_input(mod, "Realize Instances", last == mod)
+        if last != mod:
+            set_input(last, "Realize Instances", True)
+        deps = context.evaluated_depsgraph_get()
+        mesh = bpy.data.meshes.new_from_object(cloner.evaluated_get(deps), preserve_all_data_layers=True,
+                                               depsgraph=deps)
+        old = cloner.data
+        cloner.modifiers.clear()
+        cloner.data = mesh
+        if old is not None and old.users == 0:
+            bpy.data.meshes.remove(old)
         cloner.procedural_cloner.is_cloner = False
         self.report({"INFO"}, f"Applied '{cloner.name}' to mesh")
         return {"FINISHED"}
@@ -1491,16 +1896,20 @@ class CLONER_PT_MainPanel(Panel):
 
         cfg = cloner.procedural_cloner
         layout.separator()
-        grid = layout.grid_flow(row_major=True, columns=3, even_columns=True, align=True)
+        grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
         grid.prop(cfg, "mode", expand=True)
 
         box = layout.box()
-        draw_input(box, mod, "Source Object", text="Source")
-        if get_input(mod, "Source Object") is None:
-            box.label(text="Pick a Source object to clone.", icon="ERROR")
+        if cfg.mode == "TEXT":
+            box.label(text="The letters are the clones.", icon="FONT_DATA")
+        else:
+            draw_input(box, mod, "Source Object", text="Source")
+            if get_input(mod, "Source Object") is None:
+                box.label(text="Pick a Source object to clone.", icon="ERROR")
         row = box.row(align=True)
-        row.prop(cfg, "hide_source", text="Hide Source")
-        draw_input(row, mod, "Realize Instances", text="Realize")
+        if cfg.mode != "TEXT":
+            row.prop(cfg, "hide_source", text="Hide Source")
+        draw_input(row, formula.realize_modifier(cloner), "Realize Instances", text="Realize")
 
         dist = layout.box()
         col = dist.column(align=True)
@@ -1550,6 +1959,29 @@ class CLONER_PT_MainPanel(Panel):
                 draw_input(dist, mod, "Surface Count", text="Count")
                 draw_input(dist, mod, "Surface Seed", text="Seed")
             draw_input(dist, mod, "Surface Align", text="Align to Normals")
+        elif cfg.mode == "HONEYCOMB":
+            dist.label(text="Honeycomb Distribution", icon="MESH_CIRCLE")
+            col = dist.column(align=True)
+            draw_input(col, mod, "Honey Count X", text="Count X")
+            draw_input(col, mod, "Honey Count Y", text="Rows")
+            draw_input(dist, mod, "Honey Spacing", text="Spacing")
+            draw_input(dist, mod, "Honey Center", text="Center")
+        elif cfg.mode == "MIRROR":
+            dist.label(text="Mirror", icon="MOD_MIRROR")
+            row = dist.row(align=True)
+            draw_input(row, mod, "Mirror X", text="X", toggle=True)
+            draw_input(row, mod, "Mirror Y", text="Y", toggle=True)
+            draw_input(row, mod, "Mirror Z", text="Z", toggle=True)
+            draw_input(dist.row(), mod, "Mirror Offset", text="Offset")
+            dist.label(text="Offset places the first copy.")
+        elif cfg.mode == "TEXT":
+            dist.label(text="Text (one clone per letter)", icon="FONT_DATA")
+            draw_input(dist, mod, "Text String", text="")
+            col = dist.column(align=True)
+            draw_input(col, mod, "Text Size", text="Size")
+            draw_input(col, mod, "Text Spacing", text="Spacing")
+            draw_input(col, mod, "Text Depth", text="Depth")
+            draw_input(dist, mod, "Text Center", text="Center")
 
         row = layout.row(align=True)
         row.operator("procedural_cloner.rebuild_node_tree", text="Rebuild", icon="FILE_REFRESH")
@@ -1584,6 +2016,7 @@ class CLONER_PT_Falloff(_ClonerSubPanel, Panel):
             draw_input(col, mod, "Falloff Radius", text="Radius" if cfg.falloff_shape == "SPHERE" else "Distance")
             draw_input(col, mod, "Falloff Softness", text="Softness")
         draw_input(layout, mod, "Falloff Invert", text="Invert")
+        stack.draw_layers(layout, cloner, mod)
 
         box = layout.box()
         row = box.row()
@@ -1595,163 +2028,146 @@ class CLONER_PT_Falloff(_ClonerSubPanel, Panel):
             box.label(text="Play from the start frame to simulate.", icon="PLAY")
 
 
-class CLONER_PT_FalloffEffector(_ClonerSubPanel, Panel):
-    bl_label = "Falloff Effector"
-    bl_idname = "CLONER_PT_FalloffEffector"
+def _amounts(layout, mod, prefix, scale_name, falloff=True):
+    # Each vector in its own row, so X/Y/Z sit side by side in any container.
+    if falloff:
+        draw_input(layout, mod, prefix + " Use Falloff", text="Mask by Falloff")
+    draw_input(layout.row(), mod, prefix + " Position", text="Position")
+    draw_input(layout.row(), mod, prefix + " Rotation", text="Rotation")
+    draw_input(layout.row(), mod, scale_name, text="Scale")
 
-    def draw_header(self, context):
-        draw_input(self.layout, _cloner_and_mod(context)[1], "Effector Enable", text="")
+
+def _draw_falloff(layout, cloner, mod):
+    draw_input(layout, mod, "Effector Strength", text="Strength")
+    _amounts(layout, mod, "Effector", "Effector Scale", falloff=False)
+
+
+def _draw_step(layout, cloner, mod):
+    layout.label(text="First clone 0, last clone full")
+    _amounts(layout, mod, "Step", "Step Scale")
+
+
+def _draw_random(layout, cloner, mod):
+    row = layout.row(align=True)
+    draw_input(row, mod, "Random Seed", text="Seed")
+    draw_input(row, mod, "Random Use Falloff", text="Use Falloff", toggle=True)
+    draw_input(layout.row(), mod, "Random Position", text="Position")
+    draw_input(layout.row(), mod, "Random Rotation", text="Rotation")
+    draw_input(layout.row(), mod, "Random Scale", text="Scale")
+
+
+def _draw_shader(layout, cloner, mod):
+    cfg = cloner.procedural_cloner
+    layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True).prop(cfg, "shader_pattern", expand=True)
+    if cfg.shader_pattern == "IMAGE":
+        draw_input(layout, mod, "Shader Image", text="Image")
+    col = layout.column(align=True)
+    draw_input(col, mod, "Shader Scale", text="Pattern Scale")
+    draw_input(col, mod, "Shader Contrast", text="Contrast")
+    draw_input(layout.row(), mod, "Shader Offset", text="Offset")
+    _amounts(layout, mod, "Shader", "Shader Scale Amount")
+
+
+def _draw_sound(layout, cloner, mod):
+    row = layout.row()
+    row.scale_y = 1.2
+    row.operator("procedural_cloner.bake_sound", icon="SOUND")
+    col = layout.column()
+    col.active = bool(get_input(mod, "Sound Enable"))
+    col.row().prop(cloner.procedural_cloner, "sound_mode", expand=True)
+    sub = col.column(align=True)
+    draw_input(sub, mod, "Sound Level", text="Level")
+    draw_input(sub, mod, "Sound Gain", text="Gain")
+    _amounts(col, mod, "Sound", "Sound Scale")
+
+
+def _draw_time(layout, cloner, mod):
+    layout.label(text="Amounts per second of animation.")
+    draw_input(layout, mod, "Time Speed", text="Speed")
+    _amounts(layout, mod, "Time", "Time Scale")
+
+
+def _draw_formula(layout, cloner, mod):
+    cfg = cloner.procedural_cloner
+    fmod = formula.get_modifier(cloner)
+    if fmod is None:
+        layout.operator("procedural_cloner.toggle_formula", text="Add Formula Effector", icon="ADD")
+        return
+    layout.prop(cfg, "formula", text="")
+    if cfg.formula_error:
+        layout.label(text=cfg.formula_error, icon="ERROR")
+    col = layout.column(align=True)
+    col.scale_y = 0.8
+    col.label(text="i index 0-1 · n number · count")
+    col.label(text="t seconds · f frame · w falloff")
+    col.label(text="x y z position · r random")
+    draw_input(layout, fmod, "Formula Strength", text="Strength")
+    draw_input(layout, fmod, "Formula Use Falloff", text="Mask by Falloff")
+    draw_input(layout.row(), fmod, "Formula Position", text="Position")
+    draw_input(layout.row(), fmod, "Formula Rotation", text="Rotation")
+    draw_input(layout.row(), fmod, "Formula Scale", text="Scale")
+    layout.operator("procedural_cloner.toggle_formula", text="Remove Formula", icon="X")
+
+
+def _draw_volume(layout, cloner, mod):
+    draw_input(layout, mod, "Volume Object", text="Mesh")
+    if get_input(mod, "Volume Object") is None:
+        layout.label(text="Pick a closed mesh.", icon="INFO")
+    row = layout.row(align=True)
+    draw_input(row, mod, "Volume Invert", text="Outside", toggle=True)
+    draw_input(row, mod, "Volume Delete", text="Delete Others", toggle=True)
+    draw_input(layout.row(), mod, "Volume Position", text="Position")
+    draw_input(layout.row(), mod, "Volume Rotation", text="Rotation")
+    draw_input(layout.row(), mod, "Volume Scale", text="Scale")
+
+
+def _draw_path(layout, cloner, mod):
+    draw_input(layout, mod, "Path Object", text="Curve")
+    col = layout.column(align=True)
+    draw_input(col, mod, "Path Strength", text="Strength")
+    draw_input(col, mod, "Path Offset", text="Offset")
+    row = layout.row(align=True)
+    draw_input(row, mod, "Path Align", text="Align")
+    draw_input(row, mod, "Path Use Falloff", text="Mask by Falloff")
+
+
+def _draw_target(layout, cloner, mod):
+    draw_input(layout, mod, "Target Object", text="Target")
+    layout.row().prop(cloner.procedural_cloner, "target_axis", expand=True)
+    draw_input(layout, mod, "Target Strength", text="Strength")
+    draw_input(layout, mod, "Target Use Falloff", text="Mask by Falloff")
+
+
+def _draw_push(layout, cloner, mod):
+    col = layout.column(align=True)
+    draw_input(col, mod, "Push Radius", text="Radius")
+    draw_input(col, mod, "Push Iterations", text="Iterations")
+    draw_input(col, mod, "Push Strength", text="Strength")
+    draw_input(layout, mod, "Push Use Falloff", text="Mask by Falloff")
+
+
+def _draw_lag(layout, cloner, mod):
+    col = layout.column(align=True)
+    draw_input(col, mod, "Lag Strength", text="Strength")
+    draw_input(col, mod, "Lag Spring", text="Spring")
+    draw_input(layout, mod, "Lag Use Falloff", text="Mask by Falloff")
+    layout.label(text="Play from the start frame.", icon="PLAY")
+
+
+DRAWERS = {
+    "falloff": _draw_falloff, "step": _draw_step, "random": _draw_random, "shader": _draw_shader,
+    "sound": _draw_sound, "time": _draw_time, "formula": _draw_formula, "volume": _draw_volume,
+    "path": _draw_path, "target": _draw_target, "push": _draw_push, "lag": _draw_lag,
+}
+
+
+class CLONER_PT_Effectors(_ClonerSubPanel, Panel):
+    bl_label = "Effectors"
+    bl_idname = "CLONER_PT_Effectors"
 
     def draw(self, context):
-        layout = self.layout
-        mod = _cloner_and_mod(context)[1]
-        layout.enabled = bool(get_input(mod, "Effector Enable"))
-        draw_input(layout, mod, "Effector Strength", text="Strength")
-        draw_input(layout, mod, "Effector Position", text="Position")
-        draw_input(layout, mod, "Effector Rotation", text="Rotation")
-        draw_input(layout, mod, "Effector Scale", text="Scale")
-
-
-class CLONER_PT_StepEffector(_ClonerSubPanel, Panel):
-    bl_label = "Step Effector"
-    bl_idname = "CLONER_PT_StepEffector"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw_header(self, context):
-        draw_input(self.layout, _cloner_and_mod(context)[1], "Step Enable", text="")
-
-    def draw(self, context):
-        layout = self.layout
-        mod = _cloner_and_mod(context)[1]
-        layout.enabled = bool(get_input(mod, "Step Enable"))
-        layout.label(text="First clone 0, last clone full")
-        draw_input(layout, mod, "Step Use Falloff", text="Mask by Falloff")
-        draw_input(layout, mod, "Step Position", text="Position")
-        draw_input(layout, mod, "Step Rotation", text="Rotation")
-        draw_input(layout, mod, "Step Scale", text="Scale")
-
-
-class CLONER_PT_RandomEffector(_ClonerSubPanel, Panel):
-    bl_label = "Random Effector"
-    bl_idname = "CLONER_PT_RandomEffector"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw_header(self, context):
-        draw_input(self.layout, _cloner_and_mod(context)[1], "Random Enable", text="")
-
-    def draw(self, context):
-        layout = self.layout
-        mod = _cloner_and_mod(context)[1]
-        layout.enabled = bool(get_input(mod, "Random Enable"))
-        row = layout.row(align=True)
-        draw_input(row, mod, "Random Seed", text="Seed")
-        draw_input(row, mod, "Random Use Falloff", text="Use Falloff", toggle=True)
-        draw_input(layout, mod, "Random Position", text="Position")
-        draw_input(layout, mod, "Random Rotation", text="Rotation")
-        draw_input(layout, mod, "Random Scale", text="Scale")
-
-
-class _EffectorPanel(_ClonerSubPanel):
-    bl_options = {"DEFAULT_CLOSED"}
-    prefix = ""
-    scale_name = ""
-
-    def draw_header(self, context):
-        draw_input(self.layout, _cloner_and_mod(context)[1], self.prefix + " Enable", text="")
-
-    def draw_amounts(self, layout, mod):
-        # Each vector in its own row, so X/Y/Z sit side by side in any container.
-        draw_input(layout, mod, self.prefix + " Use Falloff", text="Mask by Falloff")
-        draw_input(layout.row(), mod, self.prefix + " Position", text="Position")
-        draw_input(layout.row(), mod, self.prefix + " Rotation", text="Rotation")
-        draw_input(layout.row(), mod, self.scale_name, text="Scale")
-
-
-class CLONER_PT_ShaderEffector(_EffectorPanel, Panel):
-    bl_label = "Shader Effector"
-    bl_idname = "CLONER_PT_ShaderEffector"
-    prefix, scale_name = "Shader", "Shader Scale Amount"
-
-    def draw(self, context):
-        layout = self.layout
         cloner, mod = _cloner_and_mod(context)
-        cfg = cloner.procedural_cloner
-        layout.enabled = bool(get_input(mod, "Shader Enable"))
-        layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True).prop(
-            cfg, "shader_pattern", expand=True)
-        if cfg.shader_pattern == "IMAGE":
-            draw_input(layout, mod, "Shader Image", text="Image")
-        col = layout.column(align=True)
-        draw_input(col, mod, "Shader Scale", text="Pattern Scale")
-        draw_input(col, mod, "Shader Contrast", text="Contrast")
-        draw_input(layout.row(), mod, "Shader Offset", text="Offset")
-        self.draw_amounts(layout, mod)
-
-
-class CLONER_PT_SoundEffector(_EffectorPanel, Panel):
-    bl_label = "Sound Effector"
-    bl_idname = "CLONER_PT_SoundEffector"
-    prefix, scale_name = "Sound", "Sound Scale"
-
-    def draw(self, context):
-        layout = self.layout
-        cloner, mod = _cloner_and_mod(context)
-        cfg = cloner.procedural_cloner
-        row = layout.row()
-        row.scale_y = 1.2
-        row.operator("procedural_cloner.bake_sound", icon="SOUND")
-        col = layout.column()
-        col.enabled = bool(get_input(mod, "Sound Enable"))
-        col.row().prop(cfg, "sound_mode", expand=True)
-        sub = col.column(align=True)
-        draw_input(sub, mod, "Sound Level", text="Level")
-        draw_input(sub, mod, "Sound Gain", text="Gain")
-        self.draw_amounts(col, mod)
-
-
-class CLONER_PT_TimeEffector(_EffectorPanel, Panel):
-    bl_label = "Time Effector"
-    bl_idname = "CLONER_PT_TimeEffector"
-    prefix, scale_name = "Time", "Time Scale"
-
-    def draw(self, context):
-        layout = self.layout
-        mod = _cloner_and_mod(context)[1]
-        layout.enabled = bool(get_input(mod, "Time Enable"))
-        layout.label(text="Amounts per second of animation.")
-        draw_input(layout, mod, "Time Speed", text="Speed")
-        self.draw_amounts(layout, mod)
-
-
-class CLONER_PT_TargetEffector(_EffectorPanel, Panel):
-    bl_label = "Target Effector"
-    bl_idname = "CLONER_PT_TargetEffector"
-    prefix = "Target"
-
-    def draw(self, context):
-        layout = self.layout
-        cloner, mod = _cloner_and_mod(context)
-        layout.enabled = bool(get_input(mod, "Target Enable"))
-        draw_input(layout, mod, "Target Object", text="Target")
-        layout.row().prop(cloner.procedural_cloner, "target_axis", expand=True)
-        draw_input(layout, mod, "Target Strength", text="Strength")
-        draw_input(layout, mod, "Target Use Falloff", text="Mask by Falloff")
-
-
-class CLONER_PT_PushApartEffector(_EffectorPanel, Panel):
-    bl_label = "Push Apart"
-    bl_idname = "CLONER_PT_PushApartEffector"
-    prefix = "Push"
-
-    def draw(self, context):
-        layout = self.layout
-        mod = _cloner_and_mod(context)[1]
-        layout.enabled = bool(get_input(mod, "Push Enable"))
-        col = layout.column(align=True)
-        draw_input(col, mod, "Push Radius", text="Radius")
-        draw_input(col, mod, "Push Iterations", text="Iterations")
-        draw_input(col, mod, "Push Strength", text="Strength")
-        draw_input(layout, mod, "Push Use Falloff", text="Mask by Falloff")
+        stack.draw_stack(self.layout, cloner, mod, DRAWERS)
 
 
 class CLONER_PT_Shading(_ClonerSubPanel, Panel):
@@ -1774,7 +2190,7 @@ class CLONER_PT_Shading(_ClonerSubPanel, Panel):
 # Registration
 # ---------------------------------------------------------------------------
 
-CLASSES = (
+CLASSES = stack.CLASSES + (
     CLONER_PG_ObjectSettings,
     CLONER_OT_CreateCloner,
     CLONER_OT_AddFalloffGizmo,
@@ -1784,14 +2200,7 @@ CLASSES = (
     CLONER_OT_BakeSound,
     CLONER_PT_MainPanel,
     CLONER_PT_Falloff,
-    CLONER_PT_FalloffEffector,
-    CLONER_PT_StepEffector,
-    CLONER_PT_RandomEffector,
-    CLONER_PT_ShaderEffector,
-    CLONER_PT_SoundEffector,
-    CLONER_PT_TimeEffector,
-    CLONER_PT_TargetEffector,
-    CLONER_PT_PushApartEffector,
+    CLONER_PT_Effectors,
     CLONER_PT_Shading,
 )
 

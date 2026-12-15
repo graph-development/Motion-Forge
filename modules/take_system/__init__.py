@@ -2801,6 +2801,9 @@ def motion_forge_tool_paths(obj):
         mod = obj.modifiers.get("Procedural Cloner")
         if mod is not None:
             out += modifier_input_paths(obj, mod, "Cloner")
+        fmod = obj.modifiers.get("Cloner Formula")
+        if fmod is not None:
+            out += modifier_input_paths(obj, fmod, "Formula")
     loft = getattr(obj, "parametric_loft", None)
     if loft is not None and getattr(loft, "is_loft", False):
         out += _settings_paths(obj, "parametric_loft", "Loft")

@@ -38,10 +38,11 @@ def _defaults():
 
 def user_dir():
     try:
-        path = bpy.utils.extension_path_user(__package__.rsplit(".modules.", 1)[0], path="loft_presets", create=True)
-    except (ValueError, TypeError, AttributeError):
-        path = bpy.utils.user_resource("SCRIPTS", path=os.path.join("presets", "parametric_loft"), create=True)
-    return path
+        from ... import paths
+    except ImportError:  # loaded on its own (tests), not inside Motion Forge
+        return bpy.utils.user_resource("CONFIG", path=os.path.join("graph_team", "motion_forge", "loft_presets"),
+                                       create=True)
+    return paths.preset_dir("loft_presets")
 
 
 def _safe_name(name):
