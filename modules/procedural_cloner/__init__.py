@@ -20,7 +20,7 @@ MODIFIER_NAME = "Procedural Cloner"
 
 # Bump whenever the node tree changes. Older trees are upgraded in place
 # (socket identifiers are kept, so users' values and keyframes survive).
-TREE_VERSION = 5
+TREE_VERSION = 6
 
 ATTR_ROT = "cloner_rot"
 ATTR_WEIGHT = "cloner_weight"
@@ -43,12 +43,16 @@ _V = "NodeSocketVector"
 _O = "NodeSocketObject"
 _IMG = "NodeSocketImage"
 _S = "NodeSocketString"
+_M = "NodeSocketMaterial"
 
 INPUT_SPECS = (
     # General
     ("Mode", _I, 0, 0, 7, "NONE"),
     ("Source Object", _O, None, None, None, "NONE"),
     ("Realize Instances", _B, False, None, None, "NONE"),
+    # Written by sync_material: the material in the cloner's own slot
+    ("Use Clone Material", _B, False, None, None, "NONE"),
+    ("Clone Material", _M, None, None, None, "NONE"),
     # Linear
     ("Linear Count", _I, 5, 1, 10000, "NONE"),
     ("Linear Offset", _V, (2.0, 0.0, 0.0), None, None, "TRANSLATION"),
@@ -618,7 +622,12 @@ def _build_nodes(nt):
     inst = b.node("GeometryNodeInstanceOnPoints", (1800, 300))
     b.feed(inst.inputs["Points"], points)
     # Text mode clones the letters themselves, one per point.
-    b.feed(inst.inputs["Instance"], b.switch("GEOMETRY", is_text, src.outputs["Geometry"], letters, (1600, 200)))
+    # A material on the cloner itself replaces the source's materials.
+    paint = b.node("GeometryNodeSetMaterial", (1700, 200))
+    b.feed(paint.inputs["Geometry"], b.switch("GEOMETRY", is_text, src.outputs["Geometry"], letters, (1500, 200)))
+    b.feed(paint.inputs["Selection"], I("Use Clone Material"))
+    b.feed(paint.inputs["Material"], I("Clone Material"))
+    b.feed(inst.inputs["Instance"], paint.outputs["Geometry"])
     b.feed(inst.inputs["Pick Instance"], is_text)
     b.feed(inst.inputs["Instance Index"], b.index((1600, -250)))
     b.feed(inst.inputs["Rotation"], b.read(ATTR_ROT, "FLOAT_VECTOR", (1600, 0)))
@@ -1315,11 +1324,27 @@ def _set_hidden(ob, hidden):
         ob.hide_render = hidden
 
 
+def clone_material(obj):
+    """The first material in the cloner's own slots, or None."""
+    return next((s.material for s in obj.material_slots if s.material), None)
+
+
+def sync_material(obj, mod):
+    """Clones are copies of the source, so Blender ignores the cloner's own
+    material slot. Hand that material to the node tree."""
+    mat = clone_material(obj)
+    if mat is not None:
+        set_input(mod, "Clone Material", mat)
+    set_input(mod, "Use Clone Material", mat is not None)
+
+
 def sync_side_effects(obj):
-    """Hide/unhide the source and keep the gizmo's drawn size = radius."""
+    """Hide/unhide the source, pass on the cloner's material and keep the
+    gizmo's drawn size = radius."""
     mod = get_cloner_modifier(obj)
     if mod is None:
         return
+    sync_material(obj, mod)
     cfg = obj.procedural_cloner
 
     source = get_input(mod, "Source Object")
@@ -1370,6 +1395,12 @@ def _on_depsgraph_update(scene, depsgraph):
                 ob = idb.original
                 if ob.procedural_cloner.is_cloner:
                     sync_side_effects(ob)
+            elif isinstance(idb, bpy.types.Mesh) and not idb.original.vertices:
+                # Adding a material slot can tag only the cloner's (empty) mesh.
+                mesh = idb.original
+                for ob in _all_cloners():
+                    if ob.data == mesh:
+                        sync_side_effects(ob)
     except ReferenceError:
         pass
     finally:
@@ -1388,6 +1419,7 @@ def _upgrade_file():
         for obj in _all_cloners():
             write_enums(obj)
             stack.write_layers(obj)
+            sync_side_effects(obj)
     return None
 
 
@@ -1648,7 +1680,7 @@ class CLONER_OT_AddWeightMaterial(Operator):
     bl_label = "Create Weight Material"
     bl_description = (
         "Create a material that colours clones by cloner_weight or cloner_index "
-        "through a Color Ramp, and assign it to the Source object"
+        "through a Color Ramp, and assign it to the clones"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -1667,8 +1699,10 @@ class CLONER_OT_AddWeightMaterial(Operator):
         return mod is not None and get_input(mod, "Source Object") is not None
 
     def execute(self, context):
-        mod = get_cloner_modifier(_find_active_cloner(context))
-        source = get_input(mod, "Source Object")
+        cloner = _find_active_cloner(context)
+        mod = get_cloner_modifier(cloner)
+        # A material on the cloner hides the source's, so replace that one.
+        source = cloner if clone_material(cloner) else get_input(mod, "Source Object")
         if source.type not in {"MESH", "CURVE", "SURFACE", "META", "FONT"}:
             self.report({"WARNING"}, "Source object cannot hold materials")
             return {"CANCELLED"}
@@ -1709,6 +1743,7 @@ class CLONER_OT_AddWeightMaterial(Operator):
             source.data.materials.append(mat)
         else:
             source.material_slots[0].material = mat
+        sync_material(cloner, mod)
         self.report({"INFO"}, f"Assigned '{mat.name}' to '{source.name}' (slot 1)")
         return {"FINISHED"}
 
@@ -1906,6 +1941,9 @@ class CLONER_PT_MainPanel(Panel):
             draw_input(box, mod, "Source Object", text="Source")
             if get_input(mod, "Source Object") is None:
                 box.label(text="Pick a Source object to clone.", icon="ERROR")
+        col = box.column(align=True)
+        col.label(text="Clone Material")
+        col.template_ID(cloner, "active_material", new="material.new")
         row = box.row(align=True)
         if cfg.mode != "TEXT":
             row.prop(cfg, "hide_source", text="Hide Source")

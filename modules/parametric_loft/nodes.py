@@ -28,6 +28,8 @@ import math
 
 import bpy
 
+from .. import slot_material
+
 MODIFIER_NAME = "Parametric Loft"
 TAPER_NODE = "Loft Taper Curve"
 TWIST_NODE = "Loft Twist Curve"
@@ -394,6 +396,7 @@ def sync_modifier_inputs(loft_obj):
         if curve != loft_obj:
             curve.hide_viewport = cfg.hide_curves
             curve.hide_render = cfg.hide_curves
+    slot_material.sync(loft_obj, mod)
     loft_obj.update_tag()
 
 
@@ -497,18 +500,19 @@ def rebuild_loft_node_tree(loft_obj):
     geo = _thickness(b, S, geo)
 
     capf = b.named("BOOLEAN", "_loft_capf")
-    if plan.side_material is not None or plan.cap_material is not None:
+    # Parts without a material here use the one in the loft's Material tab.
+    if plan.side_material is not None:
         sm = b.node("GeometryNodeSetMaterial")
         b.feed(sm.inputs["Geometry"], geo)
         b.feed(sm.inputs["Selection"], b.boolean("NOT", capf))
         sm.inputs["Material"].default_value = plan.side_material
         geo = sm.outputs["Geometry"]
-        if plan.cap_material is not None:
-            cm = b.node("GeometryNodeSetMaterial")
-            b.feed(cm.inputs["Geometry"], geo)
-            b.feed(cm.inputs["Selection"], capf)
-            cm.inputs["Material"].default_value = plan.cap_material
-            geo = cm.outputs["Geometry"]
+    if plan.cap_material is not None:
+        cm = b.node("GeometryNodeSetMaterial")
+        b.feed(cm.inputs["Geometry"], geo)
+        b.feed(cm.inputs["Selection"], capf)
+        cm.inputs["Material"].default_value = plan.cap_material
+        geo = cm.outputs["Geometry"]
 
     # Flat caps and rims shade flat; rounded ring caps stay smooth.
     if plan.cap_style == "RINGS":

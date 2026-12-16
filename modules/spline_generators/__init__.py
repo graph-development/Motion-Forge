@@ -2,6 +2,7 @@
 
 import math
 import bpy
+from bpy.app.handlers import persistent
 from bpy.props import (
     BoolProperty,
     EnumProperty,
@@ -10,6 +11,8 @@ from bpy.props import (
     PointerProperty,
 )
 from bpy.types import Operator, Panel, PropertyGroup
+
+from .. import slot_material
 
 
 GN_MODIFIER_NAME = "Parametric Spline Generator"
@@ -789,7 +792,38 @@ def sync_spline_generator(obj):
             curve_ref.hide_viewport = cfg.hide_source_curves
             curve_ref.hide_render = cfg.hide_source_curves
 
+    slot_material.sync(obj, mod)
     obj.update_tag()
+
+
+def _is_generator(obj):
+    return obj.spline_generator.is_generator
+
+
+_busy = False
+
+
+@persistent
+def _on_depsgraph_update(scene, depsgraph):
+    """Pass a material put on the generator on to its surface."""
+    global _busy
+    if _busy:
+        return
+    _busy = True
+    try:
+        for obj in slot_material.touched(depsgraph, _is_generator):
+            slot_material.sync(obj, obj.modifiers.get(GN_MODIFIER_NAME))
+    except ReferenceError:
+        pass
+    finally:
+        _busy = False
+
+
+@persistent
+def _on_load_post(*_args):
+    for obj in bpy.data.objects:
+        if _is_generator(obj):
+            slot_material.sync(obj, obj.modifiers.get(GN_MODIFIER_NAME))
 
 
 def on_gen_type_changed(self, context):
@@ -1155,6 +1189,7 @@ class SPLINEGEN_PT_MainPanel(Panel):
         layout.separator()
         layout.label(text="Selected generator", icon="RESTRICT_SELECT_OFF")
         layout.prop(cfg, "gen_type", expand=True)
+        layout.template_ID(gen_obj, "active_material", new="material.new")
 
         # Mode-Specific Controls
         if cfg.gen_type == "LATHE":
@@ -1243,9 +1278,15 @@ def register():
         bpy.utils.register_class(cls)
 
     bpy.types.Object.spline_generator = PointerProperty(type=SPLINEGEN_PG_ObjectSettings)
+    bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph_update)
+    bpy.app.handlers.load_post.append(_on_load_post)
 
 
 def unregister():
+    for handlers, fn in ((bpy.app.handlers.depsgraph_update_post, _on_depsgraph_update),
+                         (bpy.app.handlers.load_post, _on_load_post)):
+        if fn in handlers:
+            handlers.remove(fn)
     if hasattr(bpy.types.Object, "spline_generator"):
         del bpy.types.Object.spline_generator
 
